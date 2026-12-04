@@ -13,6 +13,13 @@ def xml(value):
     return '<p><span text-color="purple">' + html.escape(value) + '</span></p>'
 
 
+def bold_xml(prefix, body):
+    return (
+        '<p><b><span text-color="purple">' + html.escape(prefix) + '</span></b>'
+        '<span text-color="purple">' + html.escape(body) + '</span></p>'
+    )
+
+
 def plan(value='建议：收到 ACK 后再检查执行批次，确认目标是否进入控制环'):
     return {'document': 'TestDocument', 'revision': 4, 'operations': [
         {'command': 'block_replace', 'block_id': 'advice', 'expected_text': '建议：', 'content': xml(value)}]}
@@ -152,6 +159,43 @@ class ProseTests(unittest.TestCase):
             summary = gate.publish(p, reviewed(p), fake, Path(tmp) / 'audit')
             self.assertTrue(summary['passed'])
 
+    def test_trailing_period_rejected_while_inner_periods_allowed(self):
+        bad = gate.check(plan('建议：先把上电时序查清。'))
+        self.assertFalse(bad['passed'])
+        self.assertEqual(bad['findings'][0]['rule'], 'trailing_period')
+        good = gate.check(plan('建议：先把上电时序查清。重点看复位脉冲宽度'))
+        self.assertTrue(good['passed'])
+
+    def test_structured_prefixes_require_bold_while_short_advice_stays_compatible(self):
+        # Short standalone advice without bold stays compatible
+        self.assertTrue(gate.check(plan('建议：没问题'))['passed'])
+        # Unbolded 参考回答 / 如果接着追问 / 整体情况 rejected
+        for raw in ('参考回答：先关中断再切向量表', '如果接着追问：掉电后由谁恢复', '先说下这场面试的整体情况：主线清楚'):
+            with self.subTest(raw=raw):
+                res = gate.check(plan(raw))
+                self.assertFalse(res['passed'])
+                self.assertEqual(res['findings'][0]['rule'], 'unbolded_prefix')
+        # Mixed bold 参考回答 with unbolded 建议 in same op rejected
+        mixed = plan()
+        mixed['operations'][0]['content'] = xml('建议：这里漏了断电恢复') + bold_xml('参考回答：', '上电先由引导程序校验备份')
+        res = gate.check(mixed)
+        self.assertFalse(res['passed'])
+        self.assertEqual(res['findings'][0]['rule'], 'unbolded_prefix')
+        # Properly bolded intro passes
+        intro = plan()
+        intro['operations'][0]['content'] = bold_xml('先说下这场面试的整体情况：', '主线清楚，重点补基础题')
+        self.assertTrue(gate.check(intro)['passed'])
+
+    def test_more_than_four_followups_rejected(self):
+        four = plan()
+        four['operations'][0]['content'] = ''.join(bold_xml('如果接着追问：', f'第 {i} 个高频追问及接法') for i in range(1, 5))
+        self.assertTrue(gate.check(four)['passed'])
+        five = plan()
+        five['operations'][0]['content'] = ''.join(bold_xml('如果接着追问：', f'第 {i} 个高频追问及接法') for i in range(1, 6))
+        res = gate.check(five)
+        self.assertFalse(res['passed'])
+        self.assertEqual(res['findings'][0]['rule'], 'too_many_followups')
+
     def test_rich_text_cannot_split_a_disclaimer(self):
         p = plan()
         p['operations'][0]['content'] = '<p><span text-color="purple">不是</span><b><span text-color="purple">实测数据</span></b></p>'
@@ -278,7 +322,7 @@ class PublishTests(unittest.TestCase):
             'start_block_id': 'p1',
             'end_block_id': 'p2',
             'expected_texts': ['建议：旧建议一', '参考回答：旧口述二'],
-            'content': xml('建议：听了一下录音，这里直接说排查步骤') + xml('参考回答：先查供电，再看时钟'),
+            'content': bold_xml('建议：', '听了一下录音，这里直接说排查步骤') + bold_xml('参考回答：', '先查供电，再看时钟'),
         }]}
         self.assertTrue(gate.check(p)['passed'])
         summary = self.run_publish(p, fake=fake)

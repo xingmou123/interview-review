@@ -4,6 +4,12 @@
 
 本包不附带飞书账号或连接工具。文字复盘无需飞书环境；写回需要可用的 `lark-cli`、当前用户身份和目标文档权限，配套脚本需要 Python 3.9 或更高版本。没有工具或权限时，继续交付本地复盘或待写回的具体建议，向用户说明尚未同步，不把本地完成说成在线已完成
 
+## 台账接单、手稿核对与妙记读取
+
+- 用户给出多维表格（Base）链接接单时，先用 `lark-cli base +url-resolve` 与 `+base-block-list --as user` 定位待复盘申请表及同库内的配套项目手稿索引表（如有），按当前用户待处理记录取得学员原文链接，并同步检索对应项目的正式手稿核对架构与硬参数，避免复盘口径与项目手稿打架。
+- 写回副本时，先查团队归档目录是否已有同名副本防重，再用 `lark-cli drive +copy --as user` 将学员原文档复制到归档目录（副本名去掉 `（文稿模板）` 等模板后缀），只在副本上写回建议，不改动学员原件；未明确要求覆盖原件时始终遵守此规则。
+- 学员文档附有飞书妙记链接（`/minutes/<minute_token>`）时，用 `lark-cli minutes +detail --minute-tokens <token> --transcript --as user` 读取完整逐字稿做核对；该命令会在当前工作目录生成临时 `minutes/` 目录，读完或转存工作目录后及时清理，避免污染工作区。
+
 ## 读取与局部写回
 
 - 环境提供 `lark-doc` 时按其指令读取文档；没有该技能但已有可用的 `lark-cli` 时，先用当前 CLI 帮助确认读取命令，取得最新全文、文档标识和 revision。按最新要求沿用已有授权，不重复确认已授权的写回；仅要求复查、先贴改稿或暂不写回时保持只读，不能沿用旧授权扩大本轮范围。
@@ -22,5 +28,5 @@
 
 ## 交付权限与多维表格回写
 
-- 获授权完成复盘副本交付并回写台账时，按团队交付标准一次配置好文档权限，便于审核通过后直接发给学员：调用 `PATCH /open-apis/drive/v2/permissions/:token/public?type=docx` 开启外部链接只读（`external_access_entity="open"`、`link_share_entity="anyone_readable"`）与防复制导出保护（`copy_entity="only_full_access"`、`security_entity="only_full_access"`、`comment_entity="anyone_can_edit"`、`share_entity="same_tenant"`），并调用 `POST /open-apis/drive/v1/permissions/:token/public/password?type=docx` 生成访问密码。
+- 获授权完成复盘副本交付并回写台账时，按团队交付标准一次配置好文档权限，便于审核通过后直接发给学员：调用 `lark-cli api PATCH /open-apis/drive/v2/permissions/<token>/public --params '{"type":"docx"}' --as user` 开启外部链接只读（`external_access_entity="open"`、`link_share_entity="anyone_readable"`）与防复制导出保护（`copy_entity="only_full_access"`、`security_entity="only_full_access"`、`comment_entity="anyone_can_edit"`、`share_entity="same_tenant"`），并调用 `lark-cli api POST /open-apis/drive/v1/permissions/<token>/public/password --params '{"type":"docx"}' --data '{}' --as user` 生成访问密码（注意 query 参数必须走 `--params`，不能拼进 URL 路径）。
 - 回写多维表格 `复盘链接` 时统一写为 `飞书链接：[文档标题](https://.../docx/<token>)   密码：<password>`，`审核结果` 更新为 `待审核`，写后读回核验权限设置、可点击链接、密码及超时/进度状态。

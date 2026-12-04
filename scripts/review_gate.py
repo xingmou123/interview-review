@@ -14,6 +14,10 @@ from pathlib import Path
 
 CHECKS = ('no_author_meta', 'answers_useful', 'technical_meaning_preserved', 'user_edits_preserved')
 COLOR = 'rgb(100,37,208)'
+STRUCTURED_PREFIXES = ('先说下这场面试的整体情况：', '先说下这场面试的整体情况:', '参考回答：', '参考回答:', '如果接着追问：', '如果接着追问:')
+ADVICE_PREFIXES = ('建议：', '建议:')
+FOLLOWUP_PREFIXES = ('如果接着追问：', '如果接着追问:')
+MAX_FOLLOWUPS = 4
 RULES = {
     'historical_disclaimer': r'(?:不是|并非|不代表|不等于|不能当成|不能作为|不应当作|不属于)[^。！？\n]{0,45}(?:实测(?:数据|结果|结论|成绩)|已经测出|现场成绩|个人经历|项目实绩|真实经历|项目成绩)',
     'example_disclaimer': r'(?:只是|仅是|仅供|只供)[^。！？\n]{0,20}(?:示例|举例|示范|教学)|(?:示例|示范|假设)[^。！？\n]{0,30}(?:不是|不能|不要)[^。！？\n]{0,30}(?:经历|实绩|实测|做过|测过)',
@@ -68,6 +72,32 @@ def text_without_code(node):
 
     walk(node)
     return ''.join(parts)
+
+
+def leading_bold_text(node):
+    """Return contiguous bold text at the start of a paragraph (ignoring leading whitespace)."""
+    chars = []
+
+    def walk(current, bold):
+        is_bold = bold or current.tag == 'b'
+        if current.text:
+            for ch in current.text:
+                chars.append((ch, is_bold))
+        for child in current:
+            walk(child, is_bold)
+            if child.tail:
+                for ch in child.tail:
+                    chars.append((ch, is_bold))
+
+    walk(node, False)
+    idx = 0
+    while idx < len(chars) and chars[idx][0].isspace():
+        idx += 1
+    out = []
+    while idx < len(chars) and chars[idx][1]:
+        out.append(chars[idx][0])
+        idx += 1
+    return ''.join(out)
 
 
 def review_colors(plan):
@@ -161,6 +191,7 @@ def check(plan):
         raise GateError('No operations to review')
     ids, findings = set(), []
     colors = review_colors(plan)
+    followup_count = 0
     for index, op in enumerate(ops):
         if not isinstance(op, dict) or op.get('command') not in ('block_replace', 'block_insert_after'):
             raise GateError('Only block_replace and block_insert_after are supported')
@@ -189,8 +220,11 @@ def check(plan):
         nodes = fragment(op.get('content'), *colors)
         for issue in prose_findings([text(n) for n in nodes]):
             findings.append({'operation': index + 1, **issue})
+        has_structured = any(text(n).lstrip().startswith(STRUCTURED_PREFIXES) for n in nodes)
         for paragraph, node in enumerate(nodes, 1):
             prose = text_without_code(node)
+            stripped = text(node).lstrip()
+            bold_head = leading_bold_text(node)
             if re.search(r'["“”＂]', prose):
                 findings.append({'operation': index + 1, 'paragraph': paragraph,
                                  'rule': 'double_quote', 'text': text(node)})
@@ -208,6 +242,21 @@ def check(plan):
                     findings.append({'operation': index + 1, 'paragraph': paragraph,
                                      'rule': 'sentence_too_long', 'text': text(node)})
                     break
+            if prose.rstrip().endswith('。'):
+                findings.append({'operation': index + 1, 'paragraph': paragraph,
+                                 'rule': 'trailing_period', 'text': text(node)})
+            prefix_pool = STRUCTURED_PREFIXES + (ADVICE_PREFIXES if has_structured else ())
+            for prefix in prefix_pool:
+                if stripped.startswith(prefix):
+                    if not bold_head.startswith(prefix):
+                        findings.append({'operation': index + 1, 'paragraph': paragraph,
+                                         'rule': 'unbolded_prefix', 'text': text(node)})
+                    break
+            if stripped.startswith(FOLLOWUP_PREFIXES):
+                followup_count += 1
+                if followup_count > MAX_FOLLOWUPS:
+                    findings.append({'operation': index + 1, 'paragraph': paragraph,
+                                     'rule': 'too_many_followups', 'text': text(node)})
     return {'passed': not findings, 'plan_sha256': digest(plan), 'operations': len(ops), 'findings': findings,
             'scope': 'format and known prose patterns; semantic review still required'}
 
